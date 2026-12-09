@@ -27,12 +27,7 @@ test: $(source) $(tests)
 	uv run --locked pytest
 
 audit:
-	uv sync --locked
-	@requirements=$$(mktemp); trap 'rm -f "$$requirements"' EXIT; \
-		uv export --locked --no-emit-project --format requirements.txt \
-			--output-file "$$requirements" > /dev/null && \
-		uv run --no-sync pip-audit --strict --disable-pip --require-hashes \
-			--requirement "$$requirements"
+	uv audit --locked
 
 docs: docs/index.html
 docs/index.html: $(source) README.md

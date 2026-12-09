@@ -46,7 +46,6 @@ dev = [
     "ty==0.0.92",
     "types-requests",
     "pdoc==14.5.1",
-    "pip-audit>=2.6.0",
     # Mirror build-system.requires so the backend and its dependencies are audited too.
     "hatchling",
     "hatch-vcs",
