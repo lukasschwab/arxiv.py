@@ -129,3 +129,8 @@ The meaning of the underlying raw data is documented in the [arXiv API User Manu
 
 This project uses [uv](https://astral.sh/uv) for development, while maintaining compatibility with traditional pip installation for end users.
 
+## Citation
+
+If you use `arxiv.py` in your research, please cite it using the
+metadata in [`CITATION.cff`](CITATION.cff) (this is what powers
+GitHub's "Cite this repository" button).

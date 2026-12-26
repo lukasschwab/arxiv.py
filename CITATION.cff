@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use arxiv.py in your research, please cite it using the metadata below."
+title: "arxiv.py"
+type: software
+authors:
+  - given-names: "Lukas"
+    family-names: "Schwab"
+    email: "lukas.schwab@gmail.com"
+abstract: "Python wrapper for the arXiv API"
+keywords:
+  - arxiv
+  - api
+  - wrapper
+  - academic
+  - journals
+  - papers
+license: MIT
+repository-code: "https://github.com/lukasschwab/arxiv.py"
+url: "https://lukasschwab.me/arxiv.py/"
