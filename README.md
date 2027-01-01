@@ -111,7 +111,7 @@ INFO:arxiv.arxiv:Requesting page (first: False, try: 0): https://export.arxiv.or
 
 A `Client` specifies a reusable strategy for fetching results from arXiv's API. For most use cases the default client should suffice.
 
-Reuse a client to apply the same rate limit across searches. Each request opens a new connection.
+Reuse a client to apply the same rate limit across searches.
 
 ### Search
 
