@@ -9,7 +9,7 @@ from requests import Response
 def empty_response(code: int) -> Response:
     r = Response()
     r.status_code = code
-    r._content = b""
+    r._content = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
     return r
 
 
@@ -101,6 +101,21 @@ class TestClient(unittest.TestCase):
         for r in arxiv.Client().results(search):
             self.assertFalse(r.entry_id in ids)
             ids.add(r.entry_id)
+
+    @patch("requests.Session.get")
+    def test_retry_malformed_first_page(self, mock_get: MagicMock) -> None:
+        truncated = empty_response(200)
+        truncated._content = b"<feed>"
+        client = arxiv.Client(num_retries=1, delay_seconds=0)
+        mock_get.side_effect = [truncated, empty_response(200)]
+        self.assertEqual(list(client.results(arxiv.Search(query="quantum"))), [])
+        self.assertEqual(mock_get.call_count, 2)
+
+        mock_get.side_effect = [truncated, truncated]
+        with self.assertRaises(arxiv.UnexpectedEmptyPageError) as ctx:
+            list(client.results(arxiv.Search(query="quantum")))
+        self.assertEqual(ctx.exception.retry, 1)
+        self.assertIsNotNone(ctx.exception.raw_feed.error)
 
     @patch("requests.Session.get", return_value=empty_response(500))
     @patch("time.sleep", return_value=None)

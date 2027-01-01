@@ -1,15 +1,4 @@
-"""Internal lxml-based Atom feed parser for the arXiv API.
-
-Replaces a prior `feedparser` dependency. The arXiv API returns well-formed
-Atom 1.0 with three custom namespaces (`arxiv:`, `opensearch:`, and `dc:`),
-so a thin namespace-aware lxml parser gives us:
-
-+ Direct access to extension elements like `<arxiv:affiliation>` nested inside
-  `<author>`, which feedparser collapses (see issues kurtmckee/feedparser#24,
-  kurtmckee/feedparser#145, and lukasschwab/arxiv.py#62).
-+ Substantially faster parsing than feedparser.
-+ No reliance on feedparser's HTML-sanitizing / bozo machinery, which is
-  unnecessary for arXiv's well-formed responses.
+"""Internal Atom feed parser for the arXiv API.
 
 The public surface is intentionally minimal: `parse(content)` returns a
 `ParsedFeed` carrying the page header plus a list of fully-constructed
@@ -23,13 +12,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Protocol, cast
-
-# ty cannot inspect this compiled extension without the third-party stubs.
-from lxml import etree  # ty: ignore[unresolved-import]
+from typing import TYPE_CHECKING
+from xml.etree import ElementTree as ET
 
 if TYPE_CHECKING:
     from . import Result
@@ -45,39 +31,13 @@ _NS = {
 }
 
 
-class _Element(Protocol):
-    """The read-only element API used by this parser.
-
-    Compatibility with real lxml objects is exercised in
-    tests/test_feed_contract.py, not established by static type checking.
-    """
-
-    @property
-    def text(self) -> str | None: ...
-
-    def find(self, path: str, namespaces: dict[str, str]) -> _Element | None: ...
-
-    def iterfind(self, path: str, namespaces: dict[str, str]) -> Iterator[_Element]: ...
-
-    def get(self, key: str) -> str | None: ...
+class _FeedBuilder(ET.TreeBuilder):
+    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+        # Atom feeds need no DTD. Reject it before processing entity declarations.
+        raise ET.ParseError("DOCTYPE is not allowed in arXiv feeds")
 
 
-def _parse_xml(content: bytes | bytearray) -> _Element | None:
-    """The single trust boundary between untyped lxml and our element protocol."""
-    # Disable network access and entity expansion; arXiv responses never
-    # need to reference external resources.
-    parser = etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        huge_tree=False,
-        recover=True,
-    )
-    # This cast is an assumption validated by behavioral contract tests.
-    # Keep untyped lxml objects out of the rest of the feed parser.
-    return cast(_Element | None, etree.fromstring(content, parser=parser))
-
-
-def _text(elem: _Element | None, path: str) -> str | None:
+def _text(elem: ET.Element | None, path: str) -> str | None:
     if elem is None:
         return None
     found = elem.find(path, _NS)
@@ -118,7 +78,7 @@ class ParsedFeed:
     error: Exception | None = None
 
 
-def _build_result(entry: _Element) -> "Result | None":
+def _build_result(entry: ET.Element) -> "Result | None":
     """Convert a parsed `<entry>` element into a `Result`, or None if invalid."""
     # Imported lazily to avoid a circular import; `Result` lives in `arxiv`.
     from . import Result
@@ -184,7 +144,7 @@ def _build_result(entry: _Element) -> "Result | None":
     )
 
 
-def parse(content: bytes) -> ParsedFeed:
+def parse(content: bytes | bytearray) -> ParsedFeed:
     """Parse an arXiv API Atom response.
 
     Always returns a `ParsedFeed`. If the document is unparseable, returns an
@@ -195,17 +155,10 @@ def parse(content: bytes) -> ParsedFeed:
         raise TypeError("parse expects bytes")
 
     try:
-        root = _parse_xml(content)
-    except etree.XMLSyntaxError as exc:
-        return ParsedFeed(header=FeedHeader(), results=[], malformed=True, error=exc)
-
-    if root is None:
-        return ParsedFeed(
-            header=FeedHeader(),
-            results=[],
-            malformed=True,
-            error=ValueError("empty document"),
-        )
+        root = ET.fromstring(content, parser=ET.XMLParser(target=_FeedBuilder()))
+    except (ET.ParseError, LookupError, ValueError) as exc:
+        # Unsupported XML encodings can raise LookupError or ValueError.
+        return ParsedFeed(header=FeedHeader(), malformed=True, error=exc)
 
     def _int(path: str) -> int:
         text = _text(root, path)

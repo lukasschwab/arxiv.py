@@ -1,20 +1,13 @@
-"""Behavioral checks for the real lxml objects behind the feed parser's protocol."""
+"""Behavioral checks for the Atom feed parser."""
 
 from datetime import datetime, timezone
-from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import pytest
-from lxml import etree
 
 from arxiv import _feed
 
 
-_TREE = (
-    b'<root xmlns:t="urn:test" xmlns:a="urn:attributes">'
-    b'<t:child present="value" empty="" a:key="namespaced">first'
-    b"<t:nested>deep</t:nested></t:child>"
-    b"<t:child/><t:child>last</t:child></root>"
-)
 _FEED = b"""<feed xmlns="http://www.w3.org/2005/Atom"
     xmlns:arxiv="http://arxiv.org/schemas/atom"
     xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">
@@ -40,46 +33,9 @@ _FEED = b"""<feed xmlns="http://www.w3.org/2005/Atom"
 </feed>"""
 
 
-@pytest.mark.parametrize("content", [_TREE, bytearray(_TREE)], ids=["bytes", "bytearray"])
-def test_element_contract(content: bytes | bytearray) -> None:
-    root = _feed._parse_xml(content)
-    assert root is not None
-    assert root.text is None
-    namespaces = {"t": "urn:test"}
-    iterator = root.iterfind("t:child", namespaces)
-    assert iter(iterator) is iterator
-    first = next(iterator)
-    assert root.find("t:child", namespaces) is first
-    remaining = list(iterator)
-    assert [child.text for child in remaining] == [None, "last"]
-    assert root.find("t:child[2]", namespaces) is remaining[0]
-    assert root.find("child", namespaces) is None
-    assert next(iterator, None) is None
-    assert first.text == "first" and type(first.text) is str
-    assert first.get("present") == "value" and type(first.get("present")) is str
-    assert first.get("empty") == "" and type(first.get("empty")) is str
-    assert first.get("{urn:attributes}key") == "namespaced"
-    assert type(first.get("{urn:attributes}key")) is str
-    assert first.get("key") is None
-    assert first.get("missing") is None
-    nested = first.find("t:nested", namespaces)
-    assert nested is not None
-    assert nested.text == "deep" and type(nested.text) is str
-    nested_iterator = first.iterfind("t:nested", namespaces)
-    assert iter(nested_iterator) is nested_iterator
-    assert list(nested_iterator) == [nested]
-    for element in [root, first, *remaining, nested]:
-        assert element.find("t:missing", namespaces) is None
-        missing = element.iterfind("t:missing", namespaces)
-        assert iter(missing) is missing
-        assert list(missing) == []
-        assert element.get("missing") is None
-    assert remaining[0].text is None
-    assert remaining[1].text == "last" and type(remaining[1].text) is str
-
-
-def test_parse_preserves_namespaced_feed_fields() -> None:
-    feed = _feed.parse(_FEED)
+@pytest.mark.parametrize("content", [_FEED, bytearray(_FEED)], ids=["bytes", "bytearray"])
+def test_parse_preserves_namespaced_feed_fields(content: bytes | bytearray) -> None:
+    feed = _feed.parse(content)
     assert feed.malformed is False and feed.error is None
     assert feed.header == _feed.FeedHeader(total_results=12, items_per_page=1, start_index=3)
     assert len(feed.results) == 1
@@ -101,45 +57,17 @@ def test_parse_preserves_namespaced_feed_fields() -> None:
     assert result.categories == ["cs.AI", ""]
 
 
-def test_empty_recovery_returns_none() -> None:
-    # Whitespace recovers to no root; truly empty bytes raise XMLSyntaxError.
-    assert _feed._parse_xml(b" ") is None
-    feed = _feed.parse(b" ")
-    assert feed.malformed is True and isinstance(feed.error, ValueError)
-    assert feed.results == [] and feed.header == _feed.FeedHeader()
-
-
-def test_empty_document_syntax_error_is_reported() -> None:
-    with pytest.raises(etree.XMLSyntaxError):
-        _feed._parse_xml(b"")
-    feed = _feed.parse(b"")
-    assert feed.malformed is True and isinstance(feed.error, etree.XMLSyntaxError)
-    assert feed.results == [] and feed.header == _feed.FeedHeader()
-
-
-def test_malformed_document_is_recovered() -> None:
-    content = _FEED.removesuffix(b"</feed>")
-    assert _feed._parse_xml(content) is not None
-    recovered = _feed.parse(content)
-    assert recovered.malformed is False and recovered.error is None
-    assert recovered.header == _feed.parse(_FEED).header
-    assert len(recovered.results) == 1
-    assert recovered.results[0].summary == "Summary"
-
-
-@pytest.mark.parametrize("external", [False, True], ids=["internal", "external-file"])
-def test_entities_are_not_expanded(tmp_path: Path, external: bool) -> None:
-    secret = "ENTITY_EXPANSION_MUST_NOT_APPEAR"
-    secret_file = tmp_path / "secret.txt"
-    secret_file.write_text(secret, encoding="utf-8")
-    definition = f'SYSTEM "{secret_file.as_uri()}"' if external else f'"{secret}"'
-    doctype = f"<!DOCTYPE feed [<!ENTITY secret {definition}>]>".encode()
-    content = doctype + _FEED.replace(b"Summary", b"&secret;")
-    root = _feed._parse_xml(content)
-    assert root is not None
-    summary = root.find("atom:entry/atom:summary", {"atom": "http://www.w3.org/2005/Atom"})
-    assert summary is not None and summary.text is None
+@pytest.mark.parametrize("content", [b"", b" ", _FEED.removesuffix(b"</feed>")])
+def test_malformed_document_returns_no_partial_results(content: bytes) -> None:
     feed = _feed.parse(content)
-    assert feed.malformed is False and feed.error is None
-    assert len(feed.results) == 1
-    assert feed.results[0].summary == ""
+    assert feed.malformed and isinstance(feed.error, ET.ParseError)
+    assert feed.results == [] and feed.header == _feed.FeedHeader()
+
+
+@pytest.mark.parametrize("definition", [b'"expanded"', b'SYSTEM "file:///secret"'])
+def test_rejects_doctype_before_expanding_entities(definition: bytes) -> None:
+    doctype = b"<!DOCTYPE feed [<!ENTITY secret " + definition + b">]>"
+    feed = _feed.parse(doctype + _FEED.replace(b"Summary", b"&secret;"))
+    assert feed.malformed and isinstance(feed.error, ET.ParseError)
+    assert "DOCTYPE" in str(feed.error)
+    assert feed.results == []

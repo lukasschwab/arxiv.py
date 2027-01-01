@@ -29,7 +29,6 @@ classifiers = [
 ]
 requires-python = ">=3.11"
 dependencies = [
-    "lxml>=6.1.0,<7.0",
     "requests>=2.32,<2.35",
 ]
 

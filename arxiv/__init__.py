@@ -572,11 +572,8 @@ class Client:
             raise HTTPError(url, try_index, resp.status_code)
 
         feed = _feed.parse(resp.content)
-        if len(feed.results) == 0 and not first_page:
-            raise UnexpectedEmptyPageError(url, try_index, feed)
-
-        if feed.malformed:
-            logger.warning("Malformed feed; consider handling: %s", feed.error)
+        if feed.malformed or (not feed.results and not first_page):
+            raise UnexpectedEmptyPageError(url, try_index, feed) from feed.error
 
         return feed
 
