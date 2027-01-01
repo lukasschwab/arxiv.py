@@ -103,8 +103,6 @@ To inspect this package's network behavior and API logic, configure a `DEBUG`-le
 >>> paper = next(client.results(arxiv.Search(id_list=["1605.08386v1"])))
 INFO:arxiv.arxiv:Requesting 100 results at offset 0
 INFO:arxiv.arxiv:Requesting page (first: False, try: 0): https://export.arxiv.org/api/query?search_query=&id_list=1605.08386v1&sortBy=relevance&sortOrder=descending&start=0&max_results=100
-DEBUG:urllib3.connectionpool:Starting new HTTPS connection (1): export.arxiv.org:443
-DEBUG:urllib3.connectionpool:https://export.arxiv.org:443 "GET /api/query?search_query=&id_list=1605.08386v1&sortBy=relevance&sortOrder=descending&start=0&max_results=100&user-agent=arxiv.py%2F1.4.8 HTTP/1.1" 200 979
 ```
 
 ## Types 
@@ -113,7 +111,7 @@ DEBUG:urllib3.connectionpool:https://export.arxiv.org:443 "GET /api/query?search
 
 A `Client` specifies a reusable strategy for fetching results from arXiv's API. For most use cases the default client should suffice.
 
-Clients configurations specify pagination and retry logic. *Reusing* a client allows successive API calls to use the same connection pool and ensures they abide by the rate limit you set.
+Reuse a client to apply the same rate limit across searches. Each request opens a new connection.
 
 ### Search
 

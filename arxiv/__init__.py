@@ -5,7 +5,9 @@ from __future__ import annotations
 import logging
 import time
 import itertools
-import requests
+from http.client import HTTPException, HTTPResponse
+from urllib.error import HTTPError as URLHTTPError
+from urllib.request import Request, urlopen
 
 from importlib.metadata import PackageNotFoundError, version
 from urllib.parse import urlencode
@@ -407,6 +409,17 @@ class Search:
         }
 
 
+def _fetch(url: str) -> tuple[int, bytes]:
+    request = Request(url, headers={"User-Agent": _USER_AGENT})
+    try:
+        response: HTTPResponse = urlopen(request)
+        with response:
+            return response.status, response.read()
+    except URLHTTPError as error:
+        with error:
+            return error.code, error.read()
+
+
 class Client:
     """
     Specifies a strategy for fetching results from arXiv's API.
@@ -439,7 +452,6 @@ class Client:
     """
 
     _last_request_dt: datetime | None
-    _session: requests.Session
 
     def __init__(
         self, page_size: int = 100, delay_seconds: float = 3.0, num_retries: int = 3
@@ -456,7 +468,6 @@ class Client:
         self.delay_seconds = delay_seconds
         self.num_retries = num_retries
         self._last_request_dt = None
-        self._session = requests.Session()
 
     def __str__(self) -> str:
         return f"Client(page_size={self.page_size}, delay={self.delay_seconds}s, retries={self.num_retries})"
@@ -536,7 +547,8 @@ class Client:
         except (
             HTTPError,
             UnexpectedEmptyPageError,
-            requests.exceptions.ConnectionError,
+            OSError,
+            HTTPException,
         ) as err:
             if _try_index < self.num_retries:
                 logger.debug("Got error (try %d): %s", _try_index, err)
@@ -566,12 +578,14 @@ class Client:
 
         logger.info("Requesting page (first: %r, try: %d): %s", first_page, try_index, url)
 
-        resp = self._session.get(url, headers={"user-agent": _USER_AGENT})
-        self._last_request_dt = datetime.now()
-        if resp.status_code != requests.codes.OK:
-            raise HTTPError(url, try_index, resp.status_code)
+        try:
+            status, content = _fetch(url)
+        finally:
+            self._last_request_dt = datetime.now()
+        if status != 200:
+            raise HTTPError(url, try_index, status)
 
-        feed = _feed.parse(resp.content)
+        feed = _feed.parse(content)
         if feed.malformed or (not feed.results and not first_page):
             raise UnexpectedEmptyPageError(url, try_index, feed) from feed.error
 

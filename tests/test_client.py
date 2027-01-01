@@ -3,14 +3,13 @@ from unittest.mock import MagicMock, call, patch
 import arxiv
 from datetime import datetime, timedelta
 from pytest import approx
-from requests import Response
+from urllib.error import URLError, HTTPError as URLHTTPError
+from email.message import Message
+from io import BytesIO
+from arxiv import _fetch
 
 
-def empty_response(code: int) -> Response:
-    r = Response()
-    r.status_code = code
-    r._content = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
-    return r
+EMPTY_FEED = (200, b'<feed xmlns="http://www.w3.org/2005/Atom"/>')
 
 
 class TestClient(unittest.TestCase):
@@ -102,12 +101,29 @@ class TestClient(unittest.TestCase):
             self.assertFalse(r.entry_id in ids)
             ids.add(r.entry_id)
 
-    @patch("requests.Session.get")
+    @patch("arxiv.urlopen")
+    def test_http_error_response(self, mock_open: MagicMock) -> None:
+        url = "https://export.arxiv.org/api/query"
+        body = BytesIO(b"busy")
+        mock_open.side_effect = URLHTTPError(url, 503, "busy", Message(), body)
+        self.assertEqual(_fetch(url), (503, b"busy"))
+        self.assertTrue(body.closed)
+        self.assertEqual(mock_open.call_args.args[0].get_header("User-agent"), arxiv._USER_AGENT)
+
+    @patch("arxiv._fetch", side_effect=URLError("unreachable"))
+    @patch("time.sleep")
+    def test_network_error(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
+        client = arxiv.Client(num_retries=1)
+        with self.assertRaises(URLError):
+            list(client.results(arxiv.Search(query="quantum")))
+        self.assertEqual(mock_get.call_count, 2)
+        mock_sleep.assert_called_once()
+
+    @patch("arxiv._fetch")
     def test_retry_malformed_first_page(self, mock_get: MagicMock) -> None:
-        truncated = empty_response(200)
-        truncated._content = b"<feed>"
+        truncated = (200, b"<feed>")
         client = arxiv.Client(num_retries=1, delay_seconds=0)
-        mock_get.side_effect = [truncated, empty_response(200)]
+        mock_get.side_effect = [truncated, EMPTY_FEED]
         self.assertEqual(list(client.results(arxiv.Search(query="quantum"))), [])
         self.assertEqual(mock_get.call_count, 2)
 
@@ -117,7 +133,7 @@ class TestClient(unittest.TestCase):
         self.assertEqual(ctx.exception.retry, 1)
         self.assertIsNotNone(ctx.exception.raw_feed.error)
 
-    @patch("requests.Session.get", return_value=empty_response(500))
+    @patch("arxiv._fetch", return_value=(500, b""))
     @patch("time.sleep", return_value=None)
     def test_retry(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         broken_client = arxiv.Client()
@@ -137,7 +153,7 @@ class TestClient(unittest.TestCase):
                 self.assertEqual(e.status, 500)
                 self.assertEqual(e.retry, broken_client.num_retries)
 
-    @patch("requests.Session.get", return_value=empty_response(200))
+    @patch("arxiv._fetch", return_value=EMPTY_FEED)
     @patch("time.sleep", return_value=None)
     def test_sleep_standard(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         client = arxiv.Client()
@@ -151,7 +167,7 @@ class TestClient(unittest.TestCase):
         client._parse_feed(url)
         mock_sleep.assert_called_once_with(approx(client.delay_seconds, rel=1e-3))
 
-    @patch("requests.Session.get", return_value=empty_response(200))
+    @patch("arxiv._fetch", return_value=EMPTY_FEED)
     @patch("time.sleep", return_value=None)
     def test_sleep_multiple_requests(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         client = arxiv.Client()
@@ -165,7 +181,7 @@ class TestClient(unittest.TestCase):
         client._parse_feed(url2)
         mock_sleep.assert_called_once_with(approx(client.delay_seconds, rel=1e-3))
 
-    @patch("requests.Session.get", return_value=empty_response(200))
+    @patch("arxiv._fetch", return_value=EMPTY_FEED)
     @patch("time.sleep", return_value=None)
     def test_sleep_elapsed(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         client = arxiv.Client()
@@ -180,7 +196,7 @@ class TestClient(unittest.TestCase):
         client._parse_feed(url)
         mock_sleep.assert_not_called()
 
-    @patch("requests.Session.get", return_value=empty_response(200))
+    @patch("arxiv._fetch", return_value=EMPTY_FEED)
     @patch("time.sleep", return_value=None)
     def test_sleep_zero_delay(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         client = arxiv.Client(delay_seconds=0)
@@ -189,7 +205,7 @@ class TestClient(unittest.TestCase):
         client._parse_feed(url)
         mock_sleep.assert_not_called()
 
-    @patch("requests.Session.get", return_value=empty_response(500))
+    @patch("arxiv._fetch", return_value=(500, b""))
     @patch("time.sleep", return_value=None)
     def test_sleep_between_errors(self, mock_sleep: MagicMock, mock_get: MagicMock) -> None:
         client = arxiv.Client()
