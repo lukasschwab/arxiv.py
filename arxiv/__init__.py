@@ -528,7 +528,7 @@ class Client:
         """
         Fetches the specified URL and parses it as an Atom feed.
 
-        If a request fails or is unexpectedly empty, retries the request up to
+        If a request fails or the feed is malformed or unexpectedly empty, retries the request up to
         `self.num_retries` times.
         """
         try:
@@ -572,11 +572,8 @@ class Client:
             raise HTTPError(url, try_index, resp.status_code)
 
         feed = _feed.parse(resp.content)
-        if len(feed.results) == 0 and not first_page:
-            raise UnexpectedEmptyPageError(url, try_index, feed)
-
-        if feed.malformed:
-            logger.warning("Malformed feed; consider handling: %s", feed.error)
+        if feed.malformed or (not feed.results and not first_page):
+            raise UnexpectedEmptyPageError(url, try_index, feed) from feed.error
 
         return feed
 
@@ -612,7 +609,7 @@ class ArxivError(Exception):
 
 class UnexpectedEmptyPageError(ArxivError):
     """
-    An error raised when a page of results that should be non-empty is empty.
+    An error raised when a page is malformed or unexpectedly empty.
 
     This should never happen in theory, but happens sporadically due to
     brittleness in the underlying arXiv API; usually resolved by retries.
@@ -622,8 +619,7 @@ class UnexpectedEmptyPageError(ArxivError):
 
     raw_feed: ParsedFeed
     """
-    The raw parsed feed. Sometimes this contains useful diagnostic information,
-    e.g. in `bozo_exception`.
+    The parsed feed, including the parsing error in `raw_feed.error` if malformed.
     """
 
     def __init__(self, url: str, retry: int, raw_feed: ParsedFeed) -> None:
