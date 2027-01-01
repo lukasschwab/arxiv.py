@@ -28,9 +28,6 @@ classifiers = [
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 requires-python = ">=3.11"
-dependencies = [
-    "requests>=2.32,<2.35",
-]
 
 [project.urls]
 Homepage = "https://github.com/lukasschwab/arxiv.py"
@@ -43,7 +40,6 @@ dev = [
     "pytest>=6.2.2",
     "ruff>=0.1.2",
     "ty==0.0.92",
-    "types-requests",
     "pdoc==14.5.1",
     # Mirror build-system.requires so the backend and its dependencies are audited too.
     "hatchling",
